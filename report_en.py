@@ -81,10 +81,16 @@ def _riga_torbidita(risultati: dict, ref: dict, mask: np.ndarray, mc_baseline: d
 
 
 def compatibilita_simulata(draws_propria: np.ndarray, y_rif: float, u_rif_estesa: float,
-                           rng: np.random.Generator) -> tuple[float, float, bool]:
+                           rng: np.random.Generator, r: float = 0.0) -> tuple[float, float, bool]:
+    from scipy.special import ndtri
+    from scipy.stats import rankdata
+
     sigma_rif = u_rif_estesa / 2.0
-    rif = rng.normal(y_rif, sigma_rif, size=draws_propria.size)
-    d = draws_propria - rif
+    eps = rng.standard_normal(draws_propria.size)
+    if r:
+        z = ndtri((rankdata(draws_propria) - 0.5) / draws_propria.size)
+        eps = r * z + np.sqrt(1.0 - r * r) * eps
+    d = draws_propria - (y_rif + sigma_rif * eps)
     lo, hi = np.percentile(d, [2.5, 97.5])
     return float(lo), float(hi), bool(lo <= 0.0 <= hi)
 
@@ -117,14 +123,21 @@ def tabella_en_correlazione(rac: RaccoglitoreTabelle, indicatori, rs=(0.0, 0.5, 
                  + [f"E_n (r = {r:g})" for r in rs], righe)
 
 
-def tabella_differenza_simulata(rac: RaccoglitoreTabelle, indicatori, rng_seed: int = 42) -> None:
-    rng = np.random.default_rng(rng_seed)
+def tabella_differenza_simulata(rac: RaccoglitoreTabelle, indicatori, rng_seed: int = 42,
+                                rs=(0.0, 0.5, 1.0)) -> None:
+    risultati = {}
+    for r in rs:
+        rng = np.random.default_rng(rng_seed)
+        for nome, _, yr, draws, _, ur in indicatori:
+            risultati[nome, r] = compatibilita_simulata(draws, yr, ur, rng, r)
     righe = []
-    for nome, _, yr, draws, _, ur in indicatori:
-        lo, hi, contiene = compatibilita_simulata(draws, yr, ur, rng)
-        righe.append([nome, f"[{lo:.4f}; {hi:.4f}]", contiene])
+    for nome, *_ in indicatori:
+        celle = [f"[{risultati[nome, r][0]:.4f}; {risultati[nome, r][1]:.4f}]" for r in rs]
+        zero = " / ".join("Sì" if risultati[nome, r][2] else "No" for r in rs)
+        righe.append([nome, *celle, zero])
     rac.aggiungi("Differenza simulata D = Y_propria − Y_rif (intervallo di copertura al 95%)",
-                 ["Indicatore", "Intervallo di D al 95%", "Contiene lo zero?"], righe)
+                 ["Indicatore", *[f"D al 95% (r = {r:g})" for r in rs],
+                  "Contiene lo zero (r = " + " / ".join(f"{r:g}" for r in rs) + ")"], righe)
 
 
 def tabella_en(rac: RaccoglitoreTabelle, scena: Scene, mc_baseline: dict, seme: int = 42) -> None:
